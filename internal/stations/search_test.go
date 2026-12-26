@@ -107,7 +107,7 @@ func TestBuildQueryIgnoresPrixMaxWithoutCarburant(t *testing.T) {
 }
 
 func TestBuildSortDefaultsToStableOrder(t *testing.T) {
-	if got := buildSort(SearchParams{}); !reflect.DeepEqual(got, []map[string]any{{"_seq_no": "asc"}}) {
+	if got := buildSort(SearchParams{}); !reflect.DeepEqual(got, []map[string]any{{"station_id": "asc"}}) {
 		t.Errorf("sort = %v", got)
 	}
 }
@@ -116,7 +116,7 @@ func TestBuildSortByPriceUsesTheFuelField(t *testing.T) {
 	for _, tri := range []Sort{SortPrix, SortScore} { // "score" se comporte comme "prix"
 		got := buildSort(SearchParams{Carburant: "sp95", Tri: tri})
 
-		want := []map[string]any{{"sp95": "asc"}, {"_seq_no": "asc"}}
+		want := []map[string]any{{"sp95": "asc"}, {"station_id": "asc"}}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("tri %s : sort = %v", tri, got)
 		}
@@ -126,7 +126,7 @@ func TestBuildSortByPriceUsesTheFuelField(t *testing.T) {
 func TestBuildSortByPriceFallsBackWithoutCarburant(t *testing.T) {
 	got := buildSort(SearchParams{Tri: SortPrix})
 
-	if !reflect.DeepEqual(got, []map[string]any{{"_seq_no": "asc"}}) {
+	if !reflect.DeepEqual(got, []map[string]any{{"station_id": "asc"}}) {
 		t.Errorf("sort = %v", got)
 	}
 }
@@ -142,7 +142,7 @@ func TestBuildSortByFuelFamilyUsesScriptSort(t *testing.T) {
 	if script["lang"] != "painless" || got[0]["_script"].(map[string]any)["order"] != "asc" {
 		t.Errorf("script : %v", got[0])
 	}
-	if !reflect.DeepEqual(got[1], map[string]any{"_seq_no": "asc"}) {
+	if !reflect.DeepEqual(got[1], map[string]any{"station_id": "asc"}) {
 		t.Errorf("tie-breaker : %v", got[1])
 	}
 }
@@ -177,7 +177,7 @@ func TestBuildSortByDistanceRequiresLocation(t *testing.T) {
 	if !reflect.DeepEqual(got[0], want) {
 		t.Errorf("sort = %v", got[0])
 	}
-	if fallback := buildSort(SearchParams{Tri: SortDistance}); !reflect.DeepEqual(fallback[0], map[string]any{"_seq_no": "asc"}) {
+	if fallback := buildSort(SearchParams{Tri: SortDistance}); !reflect.DeepEqual(fallback[0], map[string]any{"station_id": "asc"}) {
 		t.Errorf("sans position : sort = %v", fallback)
 	}
 }

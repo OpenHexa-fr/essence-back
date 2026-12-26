@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/openhexa-fr/core/estest"
+	"github.com/openhexa-fr/core/httpx"
+	"github.com/openhexa-fr/core/pagination"
 )
 
 type fakeRefresher struct{ triggers atomic.Int32 }
@@ -162,6 +164,8 @@ func TestSearchRejectsInvalidParametersWithA422(t *testing.T) {
 	for query, param := range map[string]string{
 		"lat=abc": "lat", "lon=x": "lon", "prix_max=cher": "prix_max", "radius_km=-": "radius_km",
 		"tri=alphabetique": "tri", "size=abc": "size", "size=0": "size", "size=1001": "size",
+		"lat=NaN": "lat", "lon=Inf": "lon", "radius_km=0": "radius_km", "radius_km=-5": "radius_km",
+		"cursor=pas-un-curseur!": "cursor",
 	} {
 		response, body := get(t, server.URL+"/api/v1/stations/search?"+query)
 
@@ -170,7 +174,7 @@ func TestSearchRejectsInvalidParametersWithA422(t *testing.T) {
 			continue
 		}
 		var parsed struct {
-			Detail []validationError `json:"detail"`
+			Detail []httpx.ValidationError `json:"detail"`
 		}
 		if err := json.Unmarshal([]byte(body), &parsed); err != nil || len(parsed.Detail) != 1 {
 			t.Errorf("%s : corps %s", query, body)
@@ -306,5 +310,17 @@ func TestCORSPreflight(t *testing.T) {
 	}
 	if len(recorder.Requests()) != 0 {
 		t.Error("un preflight ne doit pas atteindre Elasticsearch")
+	}
+}
+
+func TestSearchFollowsTheOpaqueCursor(t *testing.T) {
+	server, recorder, _ := newServer(t, searchResult())
+	cursor, _ := pagination.EncodeCursor([]any{1.85, "12345678"})
+
+	get(t, server.URL+"/api/v1/stations/search?carburant=gazole&tri=prix&cursor="+cursor)
+
+	body := recorder.Find("POST", "/openhexa-stations/_search")[0].JSONBody(t)
+	if !reflect.DeepEqual(body["search_after"], []any{1.85, "12345678"}) {
+		t.Errorf("search_after = %v : le curseur renvoyé en next_cursor doit être accepté", body["search_after"])
 	}
 }

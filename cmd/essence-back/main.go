@@ -14,6 +14,7 @@ import (
 
 	"github.com/openhexa-fr/core/config"
 	"github.com/openhexa-fr/core/es"
+	"github.com/openhexa-fr/core/polling"
 
 	"github.com/openhexa-fr/essence-back/internal/api"
 	appconfig "github.com/openhexa-fr/essence-back/internal/config"
@@ -73,8 +74,11 @@ func run() error {
 	background.Add(1)
 	go func() {
 		defer background.Done()
-		stations.PollingLoop(ctx, settings.PollingInterval,
-			func(ctx context.Context) bool { return stations.IndexHasData(ctx, client, alias) }, ingest)
+		// Filet de sécurité quotidien, en complément du rafraîchissement à la
+		// demande ; un cold start sur un index déjà peuplé saute le premier passage.
+		polling.Loop(ctx, "stations", settings.PollingInterval,
+			func(ctx context.Context) bool { return es.IndexHasData(ctx, client, alias) },
+			func(ctx context.Context) error { _, _, err := ingest(ctx); return err })
 	}()
 
 	server := &http.Server{

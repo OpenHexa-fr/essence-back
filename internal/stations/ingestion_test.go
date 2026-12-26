@@ -2,12 +2,14 @@ package stations
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/openhexa-fr/core/es"
 	"github.com/openhexa-fr/core/estest"
 )
 
@@ -230,5 +232,49 @@ func TestIngestFollowsRedirects(t *testing.T) {
 
 	if err != nil || len(records) != 0 {
 		t.Errorf("records=%v err=%v", records, err)
+	}
+}
+
+func staleServer(t *testing.T, stale int) (*estest.Recorder, func() error) {
+	t.Helper()
+	client, recorder := estest.New(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_count") {
+			estest.JSON(w, 200, map[string]any{"count": stale})
+			return
+		}
+		estest.JSON(w, 200, map[string]any{"deleted": stale})
+	})
+	documents := make([]es.Document, 100)
+	for i := range documents {
+		documents[i] = es.Document{"_id": fmt.Sprintf("id%d", i)}
+	}
+	return recorder, func() error { return RemoveStale(t.Context(), client, "openhexa-stations", documents) }
+}
+
+func TestRemoveStaleDeletesStationsMissingFromTheFeed(t *testing.T) {
+	recorder, remove := staleServer(t, 2)
+
+	if err := remove(); err != nil {
+		t.Fatal(err)
+	}
+	deletes := recorder.Find("POST", "/openhexa-stations/_delete_by_query")
+	if len(deletes) != 1 {
+		t.Fatalf("requêtes : %+v", recorder.Requests())
+	}
+	mustNot := deletes[0].JSONBody(t)["query"].(map[string]any)["bool"].(map[string]any)["must_not"].([]any)
+	ids := mustNot[0].(map[string]any)["ids"].(map[string]any)["values"].([]any)
+	if len(ids) != 100 {
+		t.Errorf("seules les stations absentes du flux doivent être supprimées : %d ids exclus", len(ids))
+	}
+}
+
+func TestRemoveStaleRefusesToEmptyTheIndexOnATruncatedFeed(t *testing.T) {
+	recorder, remove := staleServer(t, 50) // la moitié de l'index absente du flux
+
+	if err := remove(); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.Find("POST", "/openhexa-stations/_delete_by_query")) != 0 {
+		t.Error("un flux tronqué ne doit pas vider l'index")
 	}
 }

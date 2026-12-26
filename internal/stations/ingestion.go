@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/elastic/go-elasticsearch/v9"
 
 	"github.com/openhexa-fr/core/es"
 )
@@ -237,6 +237,64 @@ func ParseRecords(records []Record) []es.Document {
 	return documents
 }
 
+// maxStaleShare borne la part de l'index que RemoveStale accepte de supprimer
+// en une fois : au-delà, le flux est plus probablement tronqué (incident côté
+// source) que des centaines de stations fermées en dix minutes.
+const maxStaleShare = 0.05
+
+// RemoveStale supprime de `indexAlias` les stations absentes de `documents`,
+// c'est-à-dire retirées du flux (fermeture définitive) : sans cela, leur
+// dernier prix resterait affiché, et en tête d'un tri par prix s'il était bas.
+func RemoveStale(ctx context.Context, client *elasticsearch.Client, indexAlias string, documents []es.Document) error {
+	if len(documents) == 0 {
+		return nil
+	}
+	ids := make([]string, len(documents))
+	for i, doc := range documents {
+		ids[i] = doc["_id"].(string)
+	}
+	query := map[string]any{"query": map[string]any{"bool": map[string]any{
+		"must_not": []any{map[string]any{"ids": map[string]any{"values": ids}}},
+	}}}
+	payload, err := json.Marshal(query)
+	if err != nil {
+		return err
+	}
+
+	res, err := client.Count(client.Count.WithContext(ctx), client.Count.WithIndex(indexAlias),
+		client.Count.WithBody(bytes.NewReader(payload)))
+	if err != nil {
+		return err
+	}
+	var counted struct {
+		Count int `json:"count"`
+	}
+	err = json.NewDecoder(res.Body).Decode(&counted)
+	res.Body.Close()
+	if err != nil || res.IsError() {
+		return fmt.Errorf("stations: comptage des stations retirées impossible (%s) : %v", res.Status(), err)
+	}
+	if counted.Count == 0 {
+		return nil
+	}
+	if float64(counted.Count) > maxStaleShare*float64(len(documents)) {
+		slog.Warn("stations_stale_removal_skipped", "stale", counted.Count, "feed", len(documents))
+		return nil
+	}
+
+	res, err = client.DeleteByQuery([]string{indexAlias}, bytes.NewReader(payload),
+		client.DeleteByQuery.WithContext(ctx), client.DeleteByQuery.WithConflicts("proceed"))
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.IsError() {
+		return fmt.Errorf("stations: suppression des stations retirées : %s", res.Status())
+	}
+	slog.Info("stations_stale_removed", "count", counted.Count)
+	return nil
+}
+
 // Ingest télécharge, parse et indexe les stations depuis `sourceURL`, puis
 // ajoute les nouveaux relevés de prix à l'historique `historyStream` (vide :
 // pas d'historique).
@@ -259,6 +317,11 @@ func Ingest(
 		return success, failed, err
 	}
 	slog.Info("stations_ingestion_completed", "success", success, "errors", failed)
+	if failed == 0 {
+		if err := RemoveStale(ctx, client, indexAlias, documents); err != nil {
+			slog.Error("stations_stale_removal_failed", "error", err.Error())
+		}
+	}
 
 	if historyStream != "" {
 		created, known, historyFailed, historyErr := RecordHistory(ctx, client, historyStream, ParseHistory(records))

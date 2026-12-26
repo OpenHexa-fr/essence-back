@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/elastic/go-elasticsearch/v9"
 
 	"github.com/openhexa-fr/core/es"
 )
@@ -102,7 +102,10 @@ func familyMinPriceSort(fields []string) map[string]any {
 	}
 }
 
-var stableOrder = map[string]any{"_seq_no": "asc"}
+// stableOrder départage les égalités : `station_id` est unique et ne change pas
+// à la réindexation, contrairement à `_seq_no`, qui bouge toutes les 10 min et
+// ferait sauter ou répéter des stations d'une page à l'autre.
+var stableOrder = map[string]any{"station_id": "asc"}
 
 // buildSort construit la clause `sort` : distance, prix, récence, ou "score".
 //
@@ -117,7 +120,7 @@ var stableOrder = map[string]any{"_seq_no": "asc"}
 //     qui ne requiert ni position ni carburant.
 //
 // Si les données nécessaires manquent pour le tri demandé, ou si aucun tri
-// n'est demandé, on retombe sur l'ordre stable de l'index (`_seq_no`).
+// n'est demandé, on retombe sur l'ordre stable des identifiants de station.
 func buildSort(params SearchParams) []map[string]any {
 	switch {
 	case params.Tri == SortDistance && params.Lat != nil && params.Lon != nil:

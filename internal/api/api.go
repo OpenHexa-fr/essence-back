@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/elastic/go-elasticsearch/v9"
+
+	"github.com/openhexa-fr/core/httpx"
 )
 
 // Refresher déclenche, si nécessaire, un rafraîchissement des données.
@@ -29,7 +31,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/stations/{station_id}", s.getByID)
 	mux.HandleFunc("GET /api/v1/status", s.status)
 
-	return accessLog(cors(mux))
+	return httpx.AccessLog(httpx.CORS(mux))
 }
 
 // writeJSON écrit une réponse JSON.

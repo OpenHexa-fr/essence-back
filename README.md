@@ -20,6 +20,11 @@ les indexe dans Elasticsearch, via deux mécanismes complémentaires :
   recherche qui l'a déclenché : celle-ci répond avec les données actuelles, la
   recherche suivante bénéficiera des données fraîches.
 
+Une station absente du flux (fermeture définitive) est supprimée de l'index après
+une ingestion réussie, sauf si plus de 5 % de l'index disparaîtrait d'un coup :
+c'est alors plus probablement un flux tronqué, et rien n'est supprimé
+(`stations_stale_removal_skipped` dans les logs).
+
 ## Historique des prix
 
 L'index des stations (`<préfixe>-stations`) ne garde que le dernier prix connu.
@@ -47,7 +52,7 @@ transparente pour `essence-front` et pour les documents déjà indexés.
 
 | Route | Description |
 |---|---|
-| `GET /api/v1/stations/search` | `carburant`, `lat`, `lon`, `radius_km` (10), `tri` (`score`\|`prix`\|`distance`\|`recent`), `prix_max`, `size` (20), `search_after` (répétable) |
+| `GET /api/v1/stations/search` | `carburant`, `lat`, `lon`, `radius_km` (10), `tri` (`score`\|`prix`\|`distance`\|`recent`), `prix_max`, `size` (20), `cursor` (valeur de `next_cursor`) ; `search_after` (répétable) reste accepté |
 | `GET /api/v1/stations/{station_id}` | fiche d'une station, 404 `{"detail": "Station introuvable"}` sinon |
 | `GET /api/v1/status` | `{"stations": true}` quand au moins une station est indexée |
 

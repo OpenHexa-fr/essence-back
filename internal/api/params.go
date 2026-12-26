@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/openhexa-fr/core/httpx"
+	"github.com/openhexa-fr/core/pagination"
+
 	"github.com/openhexa-fr/essence-back/internal/stations"
 )
 
@@ -15,13 +18,7 @@ const (
 	maxSize         = 1000
 )
 
-// validationError décrit un paramètre invalide, dans la forme d'une entrée de
-// `detail` d'un 422 FastAPI.
-type validationError struct {
-	Loc  []string `json:"loc"`
-	Msg  string   `json:"msg"`
-	Type string   `json:"type"`
-}
+const floatMsg = "Input should be a valid finite number"
 
 type searchRequest struct {
 	Params      stations.SearchParams
@@ -30,19 +27,19 @@ type searchRequest struct {
 }
 
 // parseSearch lit et valide les paramètres de `GET /stations/search`.
-func parseSearch(query url.Values) (searchRequest, []validationError) {
-	var problems []validationError
+func parseSearch(query url.Values) (searchRequest, []httpx.ValidationError) {
+	var problems []httpx.ValidationError
 	fail := func(name, msg, kind string) {
-		problems = append(problems, validationError{Loc: []string{"query", name}, Msg: msg, Type: kind})
+		problems = append(problems, httpx.ValidationError{Loc: []string{"query", name}, Msg: msg, Type: kind})
 	}
 	optionalFloat := func(name string) *float64 {
 		raw := query.Get(name)
 		if raw == "" {
 			return nil
 		}
-		value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-		if err != nil {
-			fail(name, "Input should be a valid number, unable to parse string as a number", "float_parsing")
+		value, ok := httpx.ParseFloat(raw)
+		if !ok {
+			fail(name, floatMsg, "float_parsing")
 			return nil
 		}
 		return &value
@@ -59,11 +56,11 @@ func parseSearch(query url.Values) (searchRequest, []validationError) {
 		Size: defaultSize,
 	}
 
-	if raw := query.Get("radius_km"); raw != "" {
-		if value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
-			request.Params.RadiusKm = value
+	if radius := optionalFloat("radius_km"); radius != nil {
+		if *radius <= 0 {
+			fail("radius_km", "Input should be greater than 0", "greater_than")
 		} else {
-			fail("radius_km", "Input should be a valid number, unable to parse string as a number", "float_parsing")
+			request.Params.RadiusKm = *radius
 		}
 	}
 
@@ -87,10 +84,18 @@ func parseSearch(query url.Values) (searchRequest, []validationError) {
 		}
 	}
 
-	// `search_after` se répète (`?search_after=a&search_after=b`) : les valeurs
-	// restent des chaînes, qu'Elasticsearch coerce vers le type du champ de tri.
-	for _, value := range query["search_after"] {
-		request.SearchAfter = append(request.SearchAfter, value)
+	// `cursor` est le curseur opaque renvoyé en `next_cursor`. `search_after`
+	// (répétable, valeurs brutes en chaînes) reste accepté pour les anciens clients.
+	if raw := query.Get("cursor"); raw != "" {
+		values, err := pagination.DecodeCursor(raw)
+		if err != nil {
+			fail("cursor", err.Error(), "value_error")
+		}
+		request.SearchAfter = values
+	} else {
+		for _, value := range query["search_after"] {
+			request.SearchAfter = append(request.SearchAfter, value)
+		}
 	}
 
 	return request, problems
