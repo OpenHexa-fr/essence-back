@@ -84,18 +84,13 @@ func parseSearch(query url.Values) (searchRequest, []httpx.ValidationError) {
 		}
 	}
 
-	// `cursor` est le curseur opaque renvoyé en `next_cursor`. `search_after`
-	// (répétable, valeurs brutes en chaînes) reste accepté pour les anciens clients.
+	// `cursor` est le curseur opaque renvoyé en `next_cursor`.
 	if raw := query.Get("cursor"); raw != "" {
 		values, err := pagination.DecodeCursor(raw)
 		if err != nil {
 			fail("cursor", err.Error(), "value_error")
 		}
 		request.SearchAfter = values
-	} else {
-		for _, value := range query["search_after"] {
-			request.SearchAfter = append(request.SearchAfter, value)
-		}
 	}
 
 	return request, problems

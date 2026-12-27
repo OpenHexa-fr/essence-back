@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/openhexa-fr/core/es"
 	"github.com/openhexa-fr/core/models"
@@ -52,9 +53,15 @@ func (s *Server) getByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// domainStatus indique si les données de chaque domaine sont disponibles.
+// Au-delà, les prix ne sont plus considérés comme à jour : la source en publie
+// de nouveaux en continu.
+const fraicheurMax = 24 * time.Hour
+
+// domainStatus indique si les données de chaque domaine sont disponibles, et
+// récentes (`a_jour`, à surveiller de l'extérieur).
 type domainStatus struct {
 	Stations bool `json:"stations"`
+	AJour    bool `json:"a_jour"`
 }
 
 // status : route d'état de disponibilité des données.
@@ -62,10 +69,20 @@ type domainStatus struct {
 // Utilisée par le frontend pour masquer un bandeau "synchronisation en cours"
 // une fois que l'index stations a reçu au moins un document.
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	count, err := es.Count(r.Context(), s.ES, s.Index)
+	page, err := stations.Search(r.Context(), s.ES, s.Index, stations.SearchParams{Tri: stations.SortRecent}, nil, 1)
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, domainStatus{Stations: count > 0})
+	found, err := es.DecodeHits[stations.Station](page.Hits)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	status := domainStatus{Stations: len(found) > 0}
+	if status.Stations && found[0].MiseAJour != nil {
+		latest, err := time.Parse(time.RFC3339, *found[0].MiseAJour)
+		status.AJour = err == nil && time.Since(latest) < fraicheurMax
+	}
+	writeJSON(w, http.StatusOK, status)
 }

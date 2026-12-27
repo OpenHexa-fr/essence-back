@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/openhexa-fr/core/estest"
 	"github.com/openhexa-fr/core/httpx"
@@ -73,15 +74,15 @@ func TestSearchReturnsTheFastAPIShapedResponse(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatal(err)
 	}
-	wantKeys := []string{"items", "next_cursor", "next_search_after", "total", "total_relation"}
+	wantKeys := []string{"items", "next_cursor", "total", "total_relation"}
 	var keys []string
 	for k := range got {
 		keys = append(keys, k)
 	}
-	if len(keys) != 5 {
+	if len(keys) != len(wantKeys) {
 		t.Fatalf("clés %v, attendu %v", keys, wantKeys)
 	}
-	if got["total"] != float64(1) || got["total_relation"] != "eq" || got["next_search_after"] != nil {
+	if got["total"] != float64(1) || got["total_relation"] != "eq" {
 		t.Errorf("enveloppe : %s", body)
 	}
 	if got["next_cursor"] == nil || got["next_cursor"] == "" {
@@ -104,7 +105,7 @@ func TestSearchOnAnEmptyIndexReturnsEmptyItemsAndNoCursor(t *testing.T) {
 
 	_, body := get(t, server.URL+"/api/v1/stations/search")
 
-	want := `{"items":[],"total":0,"total_relation":"eq","next_cursor":null,"next_search_after":null}`
+	want := `{"items":[],"total":0,"total_relation":"eq","next_cursor":null}`
 	if body != want {
 		t.Errorf("\n got %s\nwant %s", body, want)
 	}
@@ -123,8 +124,12 @@ func TestSearchTriggersTheOnDemandRefresh(t *testing.T) {
 
 func TestSearchPassesTheParametersToElasticsearch(t *testing.T) {
 	server, recorder, _ := newServer(t, searchResult())
+	cursor, err := pagination.EncodeCursor([]any{"12.5", "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	get(t, server.URL+"/api/v1/stations/search?carburant=sans_plomb&lat=45.75&lon=4.85&radius_km=5&tri=distance&prix_max=1.9&size=50&search_after=12.5&search_after=abc")
+	get(t, server.URL+"/api/v1/stations/search?carburant=sans_plomb&lat=45.75&lon=4.85&radius_km=5&tri=distance&prix_max=1.9&size=50&cursor="+cursor)
 
 	body := recorder.Find("POST", "/openhexa-stations/_search")[0].JSONBody(t)
 	if body["size"] != float64(50) {
@@ -241,14 +246,22 @@ func TestGetByIDReturns404WithTheFrenchMessage(t *testing.T) {
 	}
 }
 
-func TestStatusReflectsWhetherStationsAreIndexed(t *testing.T) {
-	for count, want := range map[int]string{0: `{"stations":false}`, 9800: `{"stations":true}`} {
-		server, _, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) { estest.JSON(w, 200, map[string]any{"count": count}) })
+func TestStatusReportsAvailabilityAndFreshness(t *testing.T) {
+	ago := func(d time.Duration) string { return time.Now().Add(-d).Format(time.RFC3339) }
+	for _, c := range []struct {
+		hits []map[string]any
+		want string
+	}{
+		{nil, `{"stations":false,"a_jour":false}`},
+		{[]map[string]any{{"_id": "1", "_source": map[string]any{"mise_a_jour": ago(time.Hour)}, "sort": []any{1}}}, `{"stations":true,"a_jour":true}`},
+		{[]map[string]any{{"_id": "1", "_source": map[string]any{"mise_a_jour": ago(48 * time.Hour)}, "sort": []any{1}}}, `{"stations":true,"a_jour":false}`},
+	} {
+		server, _, _ := newServer(t, searchResult(c.hits...))
 
 		response, body := get(t, server.URL+"/api/v1/status")
 
-		if response.StatusCode != 200 || body != want {
-			t.Errorf("count=%d : status=%d body=%s, attendu %s", count, response.StatusCode, body, want)
+		if response.StatusCode != 200 || body != c.want {
+			t.Errorf("status=%d body=%s, attendu %s", response.StatusCode, body, c.want)
 		}
 	}
 }

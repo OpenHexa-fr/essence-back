@@ -52,9 +52,9 @@ transparente pour `essence-front` et pour les documents déjà indexés.
 
 | Route | Description |
 |---|---|
-| `GET /api/v1/stations/search` | `carburant`, `lat`, `lon`, `radius_km` (10), `tri` (`score`\|`prix`\|`distance`\|`recent`), `prix_max`, `size` (20), `cursor` (valeur de `next_cursor`) ; `search_after` (répétable) reste accepté |
+| `GET /api/v1/stations/search` | `carburant`, `lat`, `lon`, `radius_km` (10), `tri` (`score`\|`prix`\|`distance`\|`recent`), `prix_max`, `size` (20), `cursor` (valeur de `next_cursor`)  |
 | `GET /api/v1/stations/{station_id}` | fiche d'une station, 404 `{"detail": "Station introuvable"}` sinon |
-| `GET /api/v1/status` | `{"stations": true}` quand au moins une station est indexée |
+| `GET /api/v1/status` | `{"stations": bool, "a_jour": bool}` : au moins une station indexée ; prix le plus récent de moins de 24 h |
 
 Erreurs au format FastAPI (`{"detail": ...}`), CORS permissif en lecture seule.
 
