@@ -4,11 +4,13 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/elastic/go-elasticsearch/v9"
 
+	"github.com/openhexa-fr/core/es"
 	"github.com/openhexa-fr/core/httpx"
 )
 
@@ -50,6 +52,12 @@ func writeDetail(w http.ResponseWriter, status int, detail any) {
 }
 
 func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	var apiErr *es.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest {
+		slog.Warn("request_rejected", "method", r.Method, "path", r.URL.Path, "error", err.Error())
+		writeDetail(w, http.StatusBadRequest, "Paramètres de requête invalides")
+		return
+	}
 	slog.Error("request_failed", "method", r.Method, "path", r.URL.Path, "error", err.Error())
 	writeDetail(w, http.StatusInternalServerError, "Internal Server Error")
 }

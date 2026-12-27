@@ -324,3 +324,15 @@ func TestSearchFollowsTheOpaqueCursor(t *testing.T) {
 		t.Errorf("search_after = %v : le curseur renvoyé en next_cursor doit être accepté", body["search_after"])
 	}
 }
+
+// Des paramètres qu'Elasticsearch refuse sont une erreur du client, pas du serveur.
+func TestElasticsearchBadRequestIsReportedAs400(t *testing.T) {
+	for status, want := range map[int]int{400: 400, 500: 500, 503: 500} {
+		server, _, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			estest.JSON(w, status, map[string]any{"error": "x"})
+		})
+		if response, body := get(t, server.URL+"/api/v1/stations/search?lat=999&lon=0"); response.StatusCode != want {
+			t.Errorf("ES %d : statut=%d, attendu %d (%s)", status, response.StatusCode, want, body)
+		}
+	}
+}
